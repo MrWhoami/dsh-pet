@@ -3,5 +3,5 @@
 # after editing either side, bring the other along and re-record with:
 #   git hash-object README.md README.zh.md
 # After reviewing both languages, copy the hashes below in the same order.
-README.md: edfc776a0a2421115184972108e25bee567b72ac
-README.zh.md: e818b6f234c3b1b5d158ba47af8f1f7ffa8e96a6
+README.md: 5c3640d7a15ba6a6bb17e5ade2ee7cbb7a5a976c
+README.zh.md: aa53bc3b60fc57eecaafbc4ad53683db72eaabd4

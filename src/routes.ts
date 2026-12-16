@@ -147,6 +147,7 @@ function getRoute(ctx: Context, path: string, run: (req: IncomingMessage) => Pro
   return {
     kind: 'exact',
     path,
+    auth: 'anonymous',
     handler: (req: IncomingMessage, res: ServerResponse): Promise<void> => {
       if (!guard(ctx, req, res)) return Promise.resolve()
       if (!requireMethod(req, res, 'GET')) return Promise.resolve()
@@ -162,6 +163,7 @@ function postRoute(ctx: Context, path: string, run: (body: Record<string, unknow
   return {
     kind: 'exact',
     path,
+    auth: 'anonymous',
     handler: (req: IncomingMessage, res: ServerResponse): Promise<void> => {
       if (!guard(ctx, req, res)) return Promise.resolve()
       if (!requireMethod(req, res, 'POST')) return Promise.resolve()
@@ -308,42 +310,66 @@ function assetHandler(ctx: Context, registry: PetRegistry, caps: PetAssetCaps): 
     const cap = rest.length === 1 && rest[0] === MANIFEST_FILE
       ? caps.manifest
       : IMAGE_EXTENSIONS.has(extensionOf(rel)) ? caps.image : caps.model
-    let stat: ReturnType<typeof statSync>
-    try {
-      stat = statSync(resolved)
-      if (stat.size > cap) {
-        res.writeHead(413)
-        res.end()
-        return
-      }
-    } catch {
-      res.writeHead(404)
-      res.end()
-      return
-    }
-    // 'no-cache' forces revalidation before every reuse, and the validator
-    // lets repeat requests settle as 304 — atlases and frames are the largest
-    // payloads the plugin serves (up to the 20 MB image cap), and without a
-    // validator every remount or page load would re-download them in full.
-    const etag = weakEtag(stat)
-    if (revalidated(req, res, etag)) return
-    return readFile(resolved).then((body) => {
-      res.writeHead(200, {
-        'content-type': mimeFor(resolved),
-        'content-length': String(body.byteLength),
-        'cache-control': 'no-cache',
-        etag,
-      })
-      if (req.method === 'HEAD') {
-        res.end()
-        return
-      }
-      res.end(body)
-    }, () => {
-      res.writeHead(404)
-      res.end()
-    })
+    return sendStaticFile(req, res, resolved, cap, mimeFor(resolved))
   }) as WebRoute['handler']
+}
+
+const decorationServableCache = new WeakMap<readonly string[], Set<string>>()
+
+function isServableDecoration(servable: readonly string[], rel: string): boolean {
+  let cached = decorationServableCache.get(servable)
+  if (cached === undefined) {
+    cached = new Set(servable)
+    decorationServableCache.set(servable, cached)
+  }
+  return cached.has(rel)
+}
+
+function sendStaticFile(
+  req: IncomingMessage,
+  res: ServerResponse,
+  resolved: string,
+  cap: number,
+  contentType: string,
+): Promise<void> | undefined {
+  let stat: ReturnType<typeof statSync>
+  try {
+    stat = statSync(resolved)
+    if (!stat.isFile()) {
+      res.writeHead(404)
+      res.end()
+      return undefined
+    }
+    if (stat.size > cap) {
+      res.writeHead(413)
+      res.end()
+      return undefined
+    }
+  } catch {
+    res.writeHead(404)
+    res.end()
+    return undefined
+  }
+  const etag = weakEtag(stat)
+  if (revalidated(req, res, etag)) return undefined
+  const headers = {
+    'content-type': contentType,
+    'content-length': String(stat.size),
+    'cache-control': 'no-cache',
+    etag,
+  }
+  if (req.method === 'HEAD') {
+    res.writeHead(200, headers)
+    res.end()
+    return undefined
+  }
+  return readFile(resolved).then((body) => {
+    res.writeHead(200, { ...headers, 'content-length': String(body.byteLength) })
+    res.end(body)
+  }, () => {
+    res.writeHead(404)
+    res.end()
+  })
 }
 
 /** Browser-facing base path of the plugin runtime files (pet-center M3). */
@@ -423,40 +449,13 @@ function runtimeHandler(ctx: Context, roots: { runtimeDir: string; vendorDir: st
       res.end()
       return
     }
-    let stat: ReturnType<typeof statSync>
-    try {
-      stat = statSync(resolved)
-      if (stat.size > PET_RUNTIME_CAP) {
-        res.writeHead(413)
-        res.end()
-        return
-      }
-    } catch {
-      res.writeHead(404)
-      res.end()
-      return
-    }
-    // Same validator as the asset routes: the Cubism Core and vendor bundle
-    // ride every page load of a live2d pet, so revalidation should settle as
-    // 304 instead of re-downloading the full bodies.
-    const etag = weakEtag(stat)
-    if (revalidated(req, res, etag)) return
-    return readFile(resolved).then((body) => {
-      res.writeHead(200, {
-        'content-type': name.endsWith('.map') ? 'application/json' : 'application/javascript; charset=utf-8',
-        'content-length': String(body.byteLength),
-        'cache-control': 'no-cache',
-        etag,
-      })
-      if (req.method === 'HEAD') {
-        res.end()
-        return
-      }
-      res.end(body)
-    }, () => {
-      res.writeHead(404)
-      res.end()
-    })
+    return sendStaticFile(
+      req,
+      res,
+      resolved,
+      PET_RUNTIME_CAP,
+      name.endsWith('.map') ? 'application/json' : 'application/javascript; charset=utf-8',
+    )
   }) as WebRoute['handler']
 }
 
@@ -524,7 +523,7 @@ function decorationHandler(ctx: Context, registry: PetRegistry, caps: PetAssetCa
       rest.push(decoded)
     }
     const rel = rest.join('/')
-    if (!entry.servable.includes(rel)) {
+    if (!isServableDecoration(entry.servable, rel)) {
       res.writeHead(404)
       res.end()
       return
@@ -537,41 +536,7 @@ function decorationHandler(ctx: Context, registry: PetRegistry, caps: PetAssetCa
       return
     }
     const cap = rel === 'decoration.json' ? caps.manifest : caps.image
-    let stat: ReturnType<typeof statSync>
-    try {
-      stat = statSync(resolved)
-      if (stat.size > cap) {
-        res.writeHead(413)
-        res.end()
-        return
-      }
-    } catch {
-      res.writeHead(404)
-      res.end()
-      return
-    }
-    // Weak ETag from size + mtime: 'no-cache' forces revalidation, and the
-    // validator lets repeat requests settle as 304 — the ornament remounts
-    // on whisper and display-session flips, and without a validator each
-    // remount would re-download the full strip body.
-    const etag = weakEtag(stat)
-    if (revalidated(req, res, etag)) return
-    readFile(resolved).then((body) => {
-      res.writeHead(200, {
-        'content-type': mimeFor(resolved),
-        'content-length': String(body.byteLength),
-        'cache-control': 'no-cache',
-        etag,
-      })
-      if (req.method === 'HEAD') {
-        res.end()
-        return
-      }
-      res.end(body)
-    }, () => {
-      res.writeHead(404)
-      res.end()
-    })
+    void sendStaticFile(req, res, resolved, cap, mimeFor(resolved))
   }
 }
 
@@ -734,12 +699,14 @@ export function makePetRoutes(deps: {
   const assetRoute: WebRoute = {
     kind: 'prefix',
     path: PET_ASSET_PREFIX,
+    auth: 'anonymous',
     handler: assetHandler(ctx, service.registrySnapshot(), deps.assetCaps ?? PET_ASSET_CAPS),
   }
 
   const runtimeRoute: WebRoute = {
     kind: 'prefix',
     path: PET_RUNTIME_PREFIX,
+    auth: 'anonymous',
     handler: runtimeHandler(ctx, {
       runtimeDir: deps.runtimeDir ?? join(dshHome(), 'pets', '.runtime'),
       vendorDir: deps.vendorDir ?? join(petPackageRoot(import.meta.url), 'lib'),
@@ -749,6 +716,7 @@ export function makePetRoutes(deps: {
   const decorationRoute: WebRoute = {
     kind: 'prefix',
     path: DECORATION_ASSET_PREFIX,
+    auth: 'anonymous',
     handler: decorationHandler(ctx, service.registrySnapshot(), deps.assetCaps ?? PET_ASSET_CAPS),
   }
 

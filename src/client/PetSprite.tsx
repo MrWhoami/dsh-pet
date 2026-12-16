@@ -13,7 +13,7 @@ import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import type { CSSProperties, PointerEvent as ReactPointerEvent, ReactElement, ReactNode, ReactPortal } from 'react'
 import { createPortal } from 'react-dom'
 import clsx from 'clsx'
-import type { TranslateNS } from '@deepseek-ai/dsh-client-ui-slots'
+import type { TranslateNS } from '@deepseek-ai/dsh-client-ui-slots/client'
 import { bubbleScaleFor, type PetDisplayConfig } from '../persist.ts'
 import type { PetStateView } from '../service.ts'
 import { announcementFresh, type PetAnnouncement } from '../announce.ts'
@@ -153,29 +153,29 @@ function StatusOrnament(props: { decoration: DecorationView; phase: ActivityPhas
     let index = segment.from
     let elapsed = 0
     let last = performance.now()
+    const safeDuration = (frameIndex: number): number => {
+      const raw = decoration.durations[frameIndex]
+      return typeof raw === 'number' && Number.isFinite(raw) && raw >= 1 ? raw : 120
+    }
+    let cycleDuration = 0
+    for (let i = segment.from; i <= segment.to; i += 1) cycleDuration += safeDuration(i)
     const tick = (): void => {
       const now = performance.now()
-      const delta = now - last
+      const delta = Math.max(0, now - last)
       last = now
       elapsed += delta
-      let duration = decoration.durations[index] ?? 120
-      // The segment's frame rate (duration ms, typically 90-160) is far
-      // below the rAF cadence, so a 60fps loop would spend ~90% of its
-      // ticks doing nothing. Schedule by the remaining time to the next
-      // frame instead — the ornament wakes once per frame, not once per
-      // screen refresh. A late wake (background tab, jank) carries extra
-      // elapsed time, so catch up every due frame like the sprite loop.
+      if (decoration.loop && cycleDuration > 0 && elapsed >= cycleDuration) {
+        elapsed %= cycleDuration
+      }
+      let duration = safeDuration(index)
       if (elapsed >= duration) {
-        do {
+        while (elapsed >= duration) {
           elapsed -= duration
           if (index < segment.to) index += 1
           else if (decoration.loop) index = segment.from
-          // Durations are per frame: a catch-up that crosses frames must
-          // subtract and schedule with the frame it lands on, not the one
-          // the tick started from.
-          duration = decoration.durations[index] ?? 120
-        } while (elapsed >= duration)
-        // Only advance the background when the frame actually changes.
+          else { elapsed = 0; break }
+          duration = safeDuration(index)
+        }
         el.style.backgroundPosition = position(index)
       }
       // A non-looping segment settles on its last frame; stop scheduling
@@ -645,7 +645,7 @@ export function PetSprite(props: PetSpriteProps): ReactPortal {
       setFacingRight(direction === 'right')
       walkTargetRef.current = current
       const step = (now: number): void => {
-        const t = Math.min(1, (now - startedAt) / duration)
+        const t = Math.min(1, Math.max(0, (now - startedAt) / duration))
         const next = {
           right: current.right + (target.right - current.right) * t,
           bottom: current.bottom + (target.bottom - current.bottom) * t,

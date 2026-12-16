@@ -1,14 +1,12 @@
 /**
  * Shared browser platform modules. Seeding, bundling externals, and Vite
  * aliases consume this list so their module identities cannot drift.
- * Mirrors the shell's frozen module table (dsh-web-frontend staticModules,
- * re-verified against the 0.2.1-rc.3 cohort dist bundle (byte-identical to
- * the alpha.5 one): react, react/jsx-runtime, react-dom, react-dom/client,
- * cordis, zod, @tanstack/react-virtual, dsh-client-store,
- * dsh-client-ui-slots, dsh-client-ui-primitives, dsh-client-ui-dockkit; zod
- * and @tanstack/react-virtual are new rows the 0.2.1 shell seeds,
- * dsh-client-store remains the replacement for the retired client-runtime
- * row).
+ * Mirrors the shell's module table (verified against the 0.2.3-alpha.4 cohort
+ * `packages/client/web/src/platform.ts`: shell-seeded cordis, zod, and static
+ * dsh-client-store; immediately dynamic `dsh-client-ui-react` providing react,
+ * react/jsx-runtime, react-dom, react-dom/client, and @tanstack/react-virtual;
+ * plus immediately dynamic plugin rows dsh-client-ui-slots,
+ * dsh-client-ui-primitives, dsh-client-ui-dockkit).
  * @module dsh-web/shared/web-platform
  */
 

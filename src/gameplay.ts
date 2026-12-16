@@ -681,9 +681,18 @@ export function parseGameplayManifest(raw: unknown, hooks: GameplayParseHooks): 
           currency: itemRaw.currency,
         }
         if (itemRaw.image !== undefined) {
-          if (typeof itemRaw.image !== 'string' || itemRaw.image.includes('..') || itemRaw.image.includes('\\') || itemRaw.image.startsWith('/')) {
+          const rawImage = itemRaw.image
+          if (
+            typeof rawImage !== 'string'
+            || rawImage === ''
+            || rawImage.startsWith('/')
+            || rawImage.includes('\\')
+            || rawImage.includes(':')
+            || [...rawImage].some(ch => ch.charCodeAt(0) < 0x20)
+            || rawImage.split('/').some(seg => seg === '' || seg === '.' || seg === '..')
+          ) {
             fail('gameplay.shop.' + itemRaw.id + '.image must be a safe manifest-relative frame path')
-          } else item.image = itemRaw.image
+          } else item.image = rawImage
         }
         const effects = parseEffects(itemRaw.effects, 'gameplay.shop.' + itemRaw.id + '.effects', stats, hooks)
         if (effects !== undefined) item.effects = effects
@@ -826,11 +835,18 @@ export function initialGameplayState(manifest: PetGameplayManifest, now: number)
 export function clampGameplay(state: PetGameplayState, manifest: PetGameplayManifest): void {
   for (const [name, def] of Object.entries(manifest.stats ?? {})) {
     const value = state.stats[name]
-    if (value === undefined) state.stats[name] = def.initial ?? def.max
-    else state.stats[name] = Math.min(def.max, Math.max(0, value))
+    if (value === undefined || Number.isNaN(value)) {
+      const fallback = def.initial ?? def.max
+      state.stats[name] = Number.isFinite(fallback) ? Math.min(def.max, Math.max(0, fallback)) : 0
+    } else {
+      state.stats[name] = Math.min(def.max, Math.max(0, value))
+    }
   }
   for (const [name, value] of Object.entries(state.currencies)) {
-    state.currencies[name] = Math.min(CURRENCY_MAX, Math.max(0, Math.floor(value)))
+    if (Number.isNaN(value)) state.currencies[name] = 0
+    else if (value === Infinity) state.currencies[name] = CURRENCY_MAX
+    else if (value <= 0) state.currencies[name] = 0
+    else state.currencies[name] = Math.min(CURRENCY_MAX, Math.floor(value))
   }
 }
 
@@ -848,7 +864,7 @@ export function settleGameplay(
   options: { sessionActive: boolean },
 ): boolean {
   const elapsedMs = now - state.settledAt
-  if (elapsedMs <= 0) return false
+  if (!Number.isFinite(elapsedMs) || elapsedMs <= 0) return false
   const minutes = elapsedMs / 60_000
   let changed = false
   for (const [name, def] of Object.entries(manifest.stats ?? {})) {
@@ -865,7 +881,8 @@ export function settleGameplay(
     }
   }
   if (manifest.passiveIncome !== undefined) {
-    const incomeElapsed = elapsedMs + (state.incomeCarryMs ?? 0)
+    const carry = typeof state.incomeCarryMs === 'number' && Number.isFinite(state.incomeCarryMs) && state.incomeCarryMs >= 0 ? state.incomeCarryMs : 0
+    const incomeElapsed = elapsedMs + carry
     const interval = manifest.passiveIncome.intervalMs
     const ticks = Math.floor(incomeElapsed / interval)
     state.incomeCarryMs = incomeElapsed % interval
@@ -877,7 +894,8 @@ export function settleGameplay(
   }
   const restore = modeRestoreOf(manifest, state.mode)
   if (restore !== undefined) {
-    const restoreElapsed = elapsedMs + (state.restoreCarryMs ?? 0)
+    const carry = typeof state.restoreCarryMs === 'number' && Number.isFinite(state.restoreCarryMs) && state.restoreCarryMs >= 0 ? state.restoreCarryMs : 0
+    const restoreElapsed = elapsedMs + carry
     const interval = restore.intervalMs
     const ticks = Math.floor(restoreElapsed / interval)
     state.restoreCarryMs = restoreElapsed % interval
